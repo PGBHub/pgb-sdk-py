@@ -96,3 +96,11 @@ class TestAsyncMailSend(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_mail_body_html_only_and_empty():
+    import pytest
+    from pgbhub.client import _mail_body
+    assert _mail_body("a@x.com", "hi", None, "<p>x</p>", None, None) == {"to": "a@x.com", "subject": "hi", "html": "<p>x</p>"}
+    with pytest.raises(ValueError):
+        _mail_body("a@x.com", "hi", None, None, None, None)

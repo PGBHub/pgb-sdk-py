@@ -1108,14 +1108,18 @@ MAIL_PROVIDER_UNAVAILABLE = "MAIL_PROVIDER_UNAVAILABLE"
 def _mail_body(
     to: str,
     subject: str,
-    text: str,
+    text: Optional[str],
     html: Optional[str],
     from_addr: Optional[str],
     reply_to: Optional[str],
 ) -> dict[str, Any]:
     if not isinstance(to, str):
         raise TypeError("mail.send() takes one recipient address as a string")
-    body: dict[str, Any] = {"to": to, "subject": subject, "text": text}
+    if not text and not html:
+        raise ValueError("mail.send() needs text, html, or both")
+    body: dict[str, Any] = {"to": to, "subject": subject}
+    if text is not None:
+        body["text"] = text
     if html is not None:
         body["html"] = html
     if from_addr is not None:
@@ -1144,14 +1148,15 @@ class MailClient:
         self,
         to: str,
         subject: str,
-        text: str,
+        text: Optional[str] = None,
         html: Optional[str] = None,
         from_addr: Optional[str] = None,
         reply_to: Optional[str] = None,
     ) -> dict[str, Any]:
         """Send one email. `reply_to` is a single address for the Reply-To
         header (line breaks, commas and semicolons are refused with 400).
-        Returns the server's result with `message_id` set (filled from
+        Provide `text`, `html` or both. `status` in the result is "sent", or
+        "queued" when accepted but not yet delivered. Returns the server's result with `message_id` set (filled from
         `mail_id` on an older server)."""
         body = _mail_body(to, subject, text, html, from_addr, reply_to)
         return _mail_result(_auth_request(self._client, "POST", "/mail/send", body))
@@ -1167,7 +1172,7 @@ class AsyncMailClient:
         self,
         to: str,
         subject: str,
-        text: str,
+        text: Optional[str] = None,
         html: Optional[str] = None,
         from_addr: Optional[str] = None,
         reply_to: Optional[str] = None,
