@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Mail: `text` is optional; send `text`, `html` or both (the platform accepts either). The result `status` is `"sent"` or `"queued"`. A secret key from another project is refused with 403.
+
 ## 0.2.0 (unreleased)
 
 **New**
