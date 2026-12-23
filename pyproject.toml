@@ -1,14 +1,16 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pgbhub"
-version = "0.3.0"
+version = "0.4.0"
 description = "Official Python SDK & CLI for PGBHub Cloud (FastAPI / Pydantic / SQLAlchemy)"
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["pgbhub", "postgres", "database", "auth", "storage", "sdk"]
 authors = [{ name = "Hydratik", email = "engineering@pgbhub.com" }]
 dependencies = [
     "httpx>=0.24.0",
@@ -16,8 +18,12 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://pgbhub.app"
+Homepage = "https://pgbhub.com"
 Repository = "https://github.com/PGBHub/pgb-sdk-py"
+Issues = "https://github.com/PGBHub/pgb-sdk-py/issues"
 
 [project.scripts]
 pgbhub = "pgbhub.cli:main"
+
+[tool.setuptools]
+packages = ["pgbhub"]

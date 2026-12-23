@@ -8,6 +8,8 @@ Official Python client SDK and CLI for **PGBHub Cloud**. Compatible with FastAPI
 pip install pgbhub
 ```
 
+The data, actions, schema and management calls are served by `https://console.pgbhub.com`, not by the project address; the SDK sends them there by itself. Set `PGBHUB_API_URL` to override.
+
 ## Developer Paradigms
 
 ### 1. Typed Table Models (ORM / Query Paradigm)

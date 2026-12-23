@@ -394,7 +394,7 @@ def _auth_request(
 ) -> dict[str, Any]:
     """Shared HTTP helper: server errors become PGBHubError, GETs retry
     transient failures (502/503/504, connection errors) with backoff."""
-    url = path if path.startswith("http") else f"{client.endpoint}{path}"
+    url = path if path.startswith("http") else f"{_base_for(client, path)}{path}"
     headers = _build_headers(client, extra_headers)
     timeout = timeout if timeout is not None else _client_timeout(client, 30.0)
     attempts = 1 + (int(getattr(client, "max_retries", 2)) if method.upper() == "GET" else 0)
@@ -456,7 +456,7 @@ async def _auth_request_async(
     extra_headers: Optional[dict[str, str]] = None,
     timeout: Optional[float] = None,
 ) -> dict[str, Any]:
-    url = path if path.startswith("http") else f"{client.endpoint}{path}"
+    url = path if path.startswith("http") else f"{_base_for(client, path)}{path}"
     headers = _build_headers(client, extra_headers)
     timeout = timeout if timeout is not None else _client_timeout(client, 30.0)
     attempts = 1 + (int(getattr(client, "max_retries", 2)) if method.upper() == "GET" else 0)
@@ -503,6 +503,27 @@ def _resolve_endpoint(endpoint: Optional[str], project_id: Optional[str]) -> str
         or (f"https://{project_id}.{domain}" if project_id else "https://console.pgbhub.com")
     )
     return chosen.rstrip("/")
+
+
+def _resolve_api_endpoint(endpoint: str) -> str:
+    """Where the data, actions, schema and management routes (/v1/..., /api/...)
+    are served. A project's own address (https://<project>.pgbhub.app) serves
+    auth, storage, mail, functions and SQL but not those, so they go to the
+    shared API host; any other endpoint serves everything itself.
+    PGBHUB_API_URL overrides."""
+    override = os.environ.get("PGBHUB_API_URL")
+    if override:
+        return override.rstrip("/")
+    if (os.environ.get("PGBHUB_PROJECT_DOMAIN") or "pgbhub.app") != "pgbhub.app":
+        return endpoint
+    host = (urllib.parse.urlparse(endpoint).hostname or "").lower()
+    if host.endswith(".pgbhub.app") and "." not in host[: -len(".pgbhub.app")]:
+        return "https://console.pgbhub.com"
+    return endpoint
+
+
+def _base_for(client: Any, path: str) -> str:
+    return client.api_endpoint if path.startswith(("/v1/", "/api/")) or path == "/v1" else client.endpoint
 
 
 class AuthAdminClient:
@@ -1201,7 +1222,7 @@ class FunctionsClient:
             import urllib.parse
             query_str = f"?{urllib.parse.urlencode(query)}"
 
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions/{name}/invoke{query_str}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}/invoke{query_str}"
         req_headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             req_headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1227,7 +1248,7 @@ class FunctionsClient:
 
     def list(self) -> list[dict[str, Any]]:
         """List all cloud functions in the target database."""
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1252,7 +1273,7 @@ class FunctionsClient:
         runtime, entrypoint, trigger_type, trigger_config, env_vars,
         is_enabled, timeout_ms, memory_mb) as keyword arguments.
         """
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1277,7 +1298,7 @@ class FunctionsClient:
 
     def delete(self, name: str) -> bool:
         """Delete a cloud function."""
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions/{name}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1312,7 +1333,7 @@ class AsyncFunctionsClient:
             import urllib.parse
             query_str = f"?{urllib.parse.urlencode(query)}"
 
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions/{name}/invoke{query_str}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}/invoke{query_str}"
         req_headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             req_headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1327,7 +1348,7 @@ class AsyncFunctionsClient:
 
     async def list(self) -> list[dict[str, Any]]:
         """List all cloud functions asynchronously."""
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1339,7 +1360,7 @@ class AsyncFunctionsClient:
 
     async def deploy(self, name: str, code: str, **options: Any) -> dict[str, Any]:
         """See FunctionsClient.deploy — same upsert semantics, async."""
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1352,7 +1373,7 @@ class AsyncFunctionsClient:
 
     async def delete(self, name: str) -> bool:
         """Delete a cloud function asynchronously."""
-        url = f"{self._client.endpoint}/api/v1/databases/{self._client.database}/functions/{name}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1381,7 +1402,7 @@ class CronClient:
 
     @property
     def _base(self) -> str:
-        return f"{self._client.endpoint}/api/v1/databases/{self._client.database}/crons"
+        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/crons"
 
     def list(self) -> list[dict[str, Any]]:
         """List scheduled cron jobs."""
@@ -1486,7 +1507,7 @@ class AsyncCronClient:
 
     @property
     def _base(self) -> str:
-        return f"{self._client.endpoint}/api/v1/databases/{self._client.database}/crons"
+        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/crons"
 
     async def list(self) -> list[dict[str, Any]]:
         async with httpx.AsyncClient(timeout=15.0) as http:
@@ -1549,7 +1570,7 @@ class JobsClient:
 
     @property
     def _base(self) -> str:
-        return f"{self._client.endpoint}/api/v1/databases/{self._client.database}/jobs"
+        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/jobs"
 
     def enqueue(self, job_type: str, target_type: str, target_config: dict[str, Any], **options: Any) -> dict[str, Any]:
         """Enqueue a new background job. `options` may include payload,
@@ -1634,7 +1655,7 @@ class AsyncJobsClient:
 
     @property
     def _base(self) -> str:
-        return f"{self._client.endpoint}/api/v1/databases/{self._client.database}/jobs"
+        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/jobs"
 
     async def enqueue(self, job_type: str, target_type: str, target_config: dict[str, Any], **options: Any) -> dict[str, Any]:
         body = {"job_type": job_type, "target_type": target_type, "target_config": target_config, **options}
@@ -1690,7 +1711,7 @@ class QueuesClient:
     def _url(self, queue_name: str, action: str) -> str:
         if not self._client.project_id:
             raise ValueError("QueuesClient requires project_id — pass project_id= to PGBHubClient, or set PGBHUB_PROJECT_ID.")
-        return f"{self._client.endpoint}/api/v1/projects/{self._client.project_id}/queues/{queue_name}/{action}"
+        return f"{self._client.api_endpoint}/api/v1/projects/{self._client.project_id}/queues/{queue_name}/{action}"
 
     def send(self, queue_name: str, payload: Any, **options: Any) -> dict[str, Any]:
         """Send a message to a queue. `options` may include
@@ -1762,7 +1783,7 @@ class AsyncQueuesClient:
     def _url(self, queue_name: str, action: str) -> str:
         if not self._client.project_id:
             raise ValueError("QueuesClient requires project_id — pass project_id= to AsyncPGBHubClient, or set PGBHUB_PROJECT_ID.")
-        return f"{self._client.endpoint}/api/v1/projects/{self._client.project_id}/queues/{queue_name}/{action}"
+        return f"{self._client.api_endpoint}/api/v1/projects/{self._client.project_id}/queues/{queue_name}/{action}"
 
     async def send(self, queue_name: str, payload: Any, **options: Any) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=15.0) as http:
@@ -1807,7 +1828,7 @@ class RealtimeClient:
 
     def broadcast(self, channel: str, payload: Any, event: str = "message", sender_id: Optional[str] = None) -> dict[str, Any]:
         """Broadcast a message to a realtime channel."""
-        url = f"{self._client.endpoint}/api/v1/realtime/channels/{channel}/broadcast"
+        url = f"{self._client.api_endpoint}/api/v1/realtime/channels/{channel}/broadcast"
         body = {"channel": channel, "event": event, "payload": payload, "sender_id": sender_id}
         if httpx is not None:
             with httpx.Client(timeout=15.0) as http:
@@ -1832,7 +1853,7 @@ class AsyncRealtimeClient:
         return headers
 
     async def broadcast(self, channel: str, payload: Any, event: str = "message", sender_id: Optional[str] = None) -> dict[str, Any]:
-        url = f"{self._client.endpoint}/api/v1/realtime/channels/{channel}/broadcast"
+        url = f"{self._client.api_endpoint}/api/v1/realtime/channels/{channel}/broadcast"
         body = {"channel": channel, "event": event, "payload": payload, "sender_id": sender_id}
         async with httpx.AsyncClient(timeout=15.0) as http:
             res = await http.post(url, json=body, headers=self._headers())
@@ -1843,7 +1864,7 @@ class AsyncRealtimeClient:
         """Subscribe to a realtime channel via Server-Sent Events.
         Yields {"event": str, "data": Any} dicts as they arrive; stop
         iterating (e.g. `break`) to disconnect."""
-        url = f"{self._client.endpoint}/api/v1/realtime/stream"
+        url = f"{self._client.api_endpoint}/api/v1/realtime/stream"
         headers = {"Accept": "text/event-stream"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1885,6 +1906,7 @@ class PGBHubClient:
         self.api_key = api_key or os.environ.get("PGBHUB_API_KEY") or os.environ.get("PGBHUB_PUBLISHABLE_KEY")
         self.project_id = project_id or os.environ.get("PGBHUB_PROJECT_ID")
         self.endpoint = _resolve_endpoint(endpoint, self.project_id)
+        self.api_endpoint = _resolve_api_endpoint(self.endpoint)
         explicit_db = database or os.environ.get("PGBHUB_DATABASE")
         self.database = explicit_db or "postgres"
         self.database_explicit = bool(explicit_db)
@@ -1923,7 +1945,7 @@ class PGBHubClient:
         server rejects (403) any attempt to use it to provision an
         unrelated new one.
         """
-        url = f"{self.endpoint}/api/v1/databases"
+        url = f"{self.api_endpoint}/api/v1/databases"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -1952,7 +1974,7 @@ class PGBHubClient:
 
     def get_schema(self) -> dict[str, Any]:
         """Fetch the semantic schema JSON from PGBHub."""
-        url = f"{self.endpoint}/api/v1/databases/{self.database}/schema.json"
+        url = f"{self.api_endpoint}/api/v1/databases/{self.database}/schema.json"
         headers = {"Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -2003,6 +2025,7 @@ class AsyncPGBHubClient:
         self.api_key = api_key or os.environ.get("PGBHUB_API_KEY") or os.environ.get("PGBHUB_PUBLISHABLE_KEY")
         self.project_id = project_id or os.environ.get("PGBHUB_PROJECT_ID")
         self.endpoint = _resolve_endpoint(endpoint, self.project_id)
+        self.api_endpoint = _resolve_api_endpoint(self.endpoint)
         explicit_db = database or os.environ.get("PGBHUB_DATABASE")
         self.database = explicit_db or "postgres"
         self.database_explicit = bool(explicit_db)
@@ -2034,7 +2057,7 @@ class AsyncPGBHubClient:
         extensions: Optional[list[str]] = None,
     ) -> dict[str, Any]:
         """See PGBHubClient.create_database — same account-key requirement, async."""
-        url = f"{self.endpoint}/api/v1/databases"
+        url = f"{self.api_endpoint}/api/v1/databases"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -2051,7 +2074,7 @@ class AsyncPGBHubClient:
 
     async def get_schema(self) -> dict[str, Any]:
         """Fetch the semantic schema JSON asynchronously."""
-        url = f"{self.endpoint}/api/v1/databases/{self.database}/schema.json"
+        url = f"{self.api_endpoint}/api/v1/databases/{self.database}/schema.json"
         headers = {"Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"

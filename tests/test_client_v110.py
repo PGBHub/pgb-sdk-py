@@ -180,7 +180,7 @@ class TestActions(Base):
         self.respond(lambda m, u, j, h: _FakeResponse(200, {"status": "registered"}))
         self.client.actions.register(name="signup", sql="INSERT INTO t VALUES (%(a)s)", effects=[{"type": "mail", "to": "{{params.email}}"}])
         body = self.last()["json"]
-        self.assertEqual(self.last()["url"], "https://p.pgbhub.app/v1/actions/register")
+        self.assertEqual(self.last()["url"], "https://console.pgbhub.com/v1/actions/register")
         self.assertEqual((body["name"], body["sql_template"]), ("signup", "INSERT INTO t VALUES (%(a)s)"))
         self.assertEqual(body["effects"][0]["type"], "mail")
         with self.assertRaises(ValueError):

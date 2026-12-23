@@ -112,13 +112,13 @@ class TestBuckets(Base):
     def test_create_bucket_defaults_to_public_and_uses_the_endpoint_slug(self):
         self.respond(lambda m, u, j, h: _FakeResponse(201, {"success": True, "bucket": "assets", "visibility": "public"}))
         self.client.storage.create_bucket("assets")
-        self.assertEqual(self.last()["url"], "https://acme.pgbhub.app/api/v1/projects/acme/storage/buckets")
+        self.assertEqual(self.last()["url"], "https://console.pgbhub.com/api/v1/projects/acme/storage/buckets")
         self.assertEqual(self.last()["json"], {"name": "assets", "visibility": "public"})
 
     def test_create_private_bucket_by_project_id(self):
         client = c.PGBHubClient(api_key="pgb_sec_x", endpoint="https://acme.pgbhub.app", project_id="prj_1")
         client.storage.create_bucket("receipts", visibility="private")
-        self.assertEqual(self.last()["url"], "https://acme.pgbhub.app/api/v1/projects/prj_1/storage/buckets")
+        self.assertEqual(self.last()["url"], "https://console.pgbhub.com/api/v1/projects/prj_1/storage/buckets")
         self.assertEqual(self.last()["json"], {"name": "receipts", "visibility": "private"})
 
     def test_without_a_project_it_explains(self):
@@ -131,7 +131,7 @@ class TestBuckets(Base):
     def test_set_private_needs_no_confirmation(self):
         self.respond(lambda m, u, j, h: _FakeResponse(200, {"success": True, "bucket": "receipts", "visibility": "private", "previous_visibility": "public"}))
         out = self.client.storage.set_bucket_visibility("receipts", "private")
-        self.assertEqual(self.last()["url"], "https://acme.pgbhub.app/api/v1/projects/acme/storage/buckets/receipts/visibility")
+        self.assertEqual(self.last()["url"], "https://console.pgbhub.com/api/v1/projects/acme/storage/buckets/receipts/visibility")
         self.assertEqual(self.last()["json"], {"visibility": "private"})
         self.assertEqual(out["previous_visibility"], "public")
 
@@ -162,8 +162,8 @@ class TestAsync(Base):
         self.assertEqual([(x["method"], x["url"]) for x in calls], [
             ("POST", "https://acme.pgbhub.app/storage/sign"),
             ("PUT", "https://acme.pgbhub.app/storage/_signed/tok"),
-            ("POST", "https://acme.pgbhub.app/api/v1/projects/acme/storage/buckets"),
-            ("POST", "https://acme.pgbhub.app/api/v1/projects/acme/storage/buckets/receipts/visibility"),
+            ("POST", "https://console.pgbhub.com/api/v1/projects/acme/storage/buckets"),
+            ("POST", "https://console.pgbhub.com/api/v1/projects/acme/storage/buckets/receipts/visibility"),
         ])
         self.assertEqual(calls[0]["json"], {"bucket": "receipts", "path": "a.pdf", "method": "GET", "expires_in": 60})
         self.assertNotIn("Authorization", calls[1]["headers"])

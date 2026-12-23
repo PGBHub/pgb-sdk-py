@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- The default project address now reaches the API: data, actions, schema and management calls (`/v1/...`, `/api/...`) go to `https://console.pgbhub.com` when the endpoint is `https://<project>.pgbhub.app`, which never served them. Auth, storage, mail, functions and SQL stay on the project address. `PGBHUB_API_URL` overrides.
+
 ## 0.3.0
 
 - Mail: `text` is optional; send `text`, `html` or both (the platform accepts either). The result `status` is `"sent"` or `"queued"`. A secret key from another project is refused with 403.
