@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+**Changed behaviour**
+- `collection(name)` uses the platform's document collections API (`/v1/collections`); it called actions that never existed. Methods return documents (`{id, data, created_at, updated_at}`), sync and async: `insert_one`, `insert_many`, `find`, `find_one`, `find_by_id`, `count`, `update_one`, `update_many`, `delete_one`, `delete_many`. `update_one` / `delete_one` change one document.
+
+**Fixes**
+- Schema, cron, job and function calls (and `pgbhub pull` / `inspect`) use the database the key belongs to, not `postgres`, which a secret key may not read.
+- `pgbhub pull` generates valid Python for columns such as `class` (the field is `class_`, with the column name as its alias).
+
 ## 0.4.0
 
 - The default project address now reaches the API: data, actions, schema and management calls (`/v1/...`, `/api/...`) go to `https://console.pgbhub.com` when the endpoint is `https://<project>.pgbhub.app`, which never served them. Auth, storage, mail, functions and SQL stay on the project address. `PGBHUB_API_URL` overrides.

@@ -196,6 +196,18 @@ client.actions.run(name_in_a_variable, {"x": 1})
 
 Effects run after the SQL commits, retry on their own, and can target a function, queue, mail, event, job, realtime channel, container, another action, or a webhook.
 
+## Document collections
+
+```python
+notes = client.collection("notes")
+doc = notes.insert_one({"title": "Hello"})              # first insert with a secret key creates it
+notes.find({"title": "Hello"}, sort={"created_at": -1}, limit=10)
+notes.update_one({"id": doc["id"]}, {"title": "Hi"})    # one document; update_many for all matches
+notes.delete_one({"id": doc["id"]})
+```
+
+---
+
 ## Local vs. Cloud
 
 The same code runs against local PostgreSQL-backed PGBHub and PGBHub Cloud; switch with the environment only (`PGBHUB_ENDPOINT`, `PGBHUB_API_KEY`).
