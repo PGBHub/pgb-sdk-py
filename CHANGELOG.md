@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- `pgbhub pull` models work for tables with columns named `date`, `datetime`, `str`, `list`, `Field` and similar; the column name used to shadow the type.
+
 ## 0.5.0
 
 **Changed behaviour**

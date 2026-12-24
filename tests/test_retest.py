@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import os
 import sys
 import types
@@ -123,6 +124,25 @@ class TestRetest(unittest.TestCase):
             "GET /api/v1/databases/shop_db/schema.json",
             "GET /api/v1/databases/named/schema.json",
         ])
+
+    def test_columns_named_like_types_do_not_shadow_them(self):
+        types_by_name = {"date": "date", "datetime": "datetime", "str": "str", "int": "int", "list": "list[str]",
+                         "Any": "Any", "Optional": "str", "Field": "str", "BaseModel": "str", "ConfigDict": "str",
+                         "when": "date", "at": "datetime", "n": "int", "tags": "list[str]", "from": "str"}
+        for nullable in (True, False):
+            columns = [{"name": n, "type_py": t, "nullable": nullable} for n, t in types_by_name.items()]
+            code = generate_pydantic_models({"tables": {"public.log": {"name": "log", "columns": columns}}})
+            module = types.ModuleType("models_shadow")
+            patch.dict(sys.modules, {module.__name__: module}).start()
+            exec(compile(code, "models", "exec"), module.__dict__)
+            values = {"date": "2026-01-02", "datetime": "2026-01-02T03:04:05", "str": "s", "int": 1, "list": ["a"],
+                      "Any": {}, "Optional": "o", "Field": "f", "BaseModel": "b", "ConfigDict": "c",
+                      "when": "2026-01-02", "at": "2026-01-02T03:04:05", "n": 2, "tags": ["t"], "from": "x"}
+            row = module.Log.model_validate(values).model_dump(by_alias=True)
+            self.assertEqual(row["date"], datetime.date(2026, 1, 2))
+            self.assertEqual(row["when"], datetime.date(2026, 1, 2))
+            self.assertEqual(row["at"], datetime.datetime(2026, 1, 2, 3, 4, 5))
+            self.assertEqual((row["str"], row["int"], row["tags"], row["from"]), ("s", 1, ["t"], "x"))
 
     def test_keyword_columns_generate_valid_python(self):
         columns = [{"name": n, "type_py": "str", "nullable": n == "from"} for n in ("class", "class_", "from", "_x", "a b", "title")]

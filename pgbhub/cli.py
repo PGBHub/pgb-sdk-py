@@ -48,9 +48,11 @@ def generate_pydantic_models(schema: dict) -> str:
         "# Do not edit directly. Re-run 'pgbhub pull' to sync latest database changes.",
         "",
         "from __future__ import annotations",
-        "from datetime import datetime, date",
-        "from typing import Any, Optional",
-        "from pydantic import BaseModel, ConfigDict, Field",
+        # Imported under private names: a column called "date", "Field" or "str" must not shadow what the types refer to.
+        "import builtins as _b",
+        "import datetime as _dt",
+        "import typing as _t",
+        "import pydantic as _pd",
         "",
         "",
     ]
@@ -59,7 +61,7 @@ def generate_pydantic_models(schema: dict) -> str:
         class_name = to_pascal_case(table["name"])
         if keyword.iskeyword(class_name):
             class_name += "_"
-        lines.append(f"class {class_name}(BaseModel):")
+        lines.append(f"class {class_name}(_pd.BaseModel):")
         lines.append(f'    """Database table: {table_key}"""')
 
         columns = table.get("columns", [])
@@ -70,12 +72,12 @@ def generate_pydantic_models(schema: dict) -> str:
         names = {col["name"] for col in columns}
         renamed = False
         for col in columns:
-            py_type = col.get("type_py", "Any")
             col_name = col["name"]
             nullable = col.get("nullable", False)
 
+            py_type = qualified_type(col.get("type_py", "Any"), names)
             if nullable:
-                type_str = f"Optional[{py_type}]"
+                type_str = f"_t.Optional[{py_type}]"
                 default_str = "= None"
             else:
                 type_str = py_type
@@ -86,16 +88,29 @@ def generate_pydantic_models(schema: dict) -> str:
             if field != col_name:
                 renamed = True
                 alias = f"alias={col_name!r}"
-                default_str = f"= Field(None, {alias})" if nullable else f"= Field({alias})"
+                default_str = f"= _pd.Field(None, {alias})" if nullable else f"= _pd.Field({alias})"
 
             lines.append(f"    {field}: {type_str} {default_str}".rstrip())
 
         if renamed:
-            lines.append("    model_config = ConfigDict(populate_by_name=True)")
+            lines.append("    model_config = _pd.ConfigDict(populate_by_name=True)")
 
         lines.append("\n")
 
     return "\n".join(lines)
+
+
+def qualified_type(py_type: str, columns: set[str]) -> str:
+    """`py_type` with each name spelled so that no column of the table can shadow it."""
+    def qualify(match: re.Match) -> str:
+        name = match.group(0)
+        if name in ("datetime", "date"):
+            return f"_dt.{name}"
+        if name == "Any":
+            return "_t.Any"
+        return f"_b.{name}" if name in columns else name
+
+    return re.sub(r"(?<![\w.])(datetime|date|Any|int|float|bool|str|dict|list)\b", qualify, py_type)
 
 
 def field_name(column: str, taken: set[str]) -> str:
