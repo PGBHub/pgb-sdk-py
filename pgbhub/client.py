@@ -152,40 +152,176 @@ class AsyncActionsProxy:
         await _auth_request_async(self._client, "POST", _with_query(self._client, f"/v1/actions/deliveries/{int(delivery_id)}/retry", {}), {})
 
 
+def _collection_path(client: Any, name: str, suffix: str = "") -> str:
+    return _with_query(client, f"/v1/collections/{urllib.parse.quote(name, safe='')}{suffix}", {})
+
+
+def _document_suffix(doc_id: str) -> str:
+    if doc_id in (".", ".."):
+        raise ValueError(f"'{doc_id}' cannot be used as a document id")
+    return f"/documents/{urllib.parse.quote(doc_id, safe='')}"
+
+
+def _find_body(filter: Optional[dict[str, Any]], sort: Optional[dict[str, Any]], limit: Optional[int], offset: Optional[int]) -> dict[str, Any]:
+    body = {"filter": filter or {}, "sort": sort, "limit": limit, "offset": offset}
+    return {k: v for k, v in body.items() if v is not None}
+
+
 class DocumentCollection:
+    """A document collection (`/v1/collections/*`). Documents are
+    `{id, data, created_at, updated_at}`. Filters take field equality and
+    `$eq $ne $gt $gte $lt $lte $in $nin $exists`. The first insert with a
+    secret key creates the collection."""
+
     def __init__(self, client: PGBHubClient, name: str):
         self._client = client
         self.name = name
 
-    def insert_one(self, doc: dict[str, Any]) -> ActionResponse:
-        return self._client.invoke_action(f"insert_{self.name}", doc)
+    def _call(self, method: str, suffix: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        return _auth_request(self._client, method, _collection_path(self._client, self.name, suffix), body)
 
-    def find(self, filter: Optional[dict[str, Any]] = None) -> ActionResponse:
-        return self._client.invoke_action(f"find_{self.name}", filter or {})
+    def insert_one(self, doc: dict[str, Any]) -> dict[str, Any]:
+        return self._call("POST", "/insert", {"data": doc})["document"]
 
-    def update_one(self, filter: dict[str, Any], update: dict[str, Any]) -> ActionResponse:
-        return self._client.invoke_action(f"update_{self.name}", {"filter": filter, "update": update})
+    def insert_many(self, docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return self._call("POST", "/insert", {"documents": docs})["documents"]
 
-    def delete_one(self, filter: dict[str, Any]) -> ActionResponse:
-        return self._client.invoke_action(f"delete_{self.name}", filter)
+    def find(
+        self,
+        filter: Optional[dict[str, Any]] = None,
+        sort: Optional[dict[str, Any]] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        return self._call("POST", "/find", _find_body(filter, sort, limit, offset))["documents"]
+
+    def find_one(self, filter: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        found = self.find(filter, limit=1)
+        return found[0] if found else None
+
+    def find_by_id(self, doc_id: str) -> Optional[dict[str, Any]]:
+        try:
+            return self._call("GET", _document_suffix(doc_id))["document"]
+        except PGBHubError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    def count(self, filter: Optional[dict[str, Any]] = None) -> int:
+        return self._call("POST", "/count", {"filter": filter or {}})["count"]
+
+    def _one_id(self, filter: dict[str, Any], method: str) -> Optional[str]:
+        if not filter:
+            raise ValueError(f"{method}() needs a non-empty filter")
+        if list(filter) == ["id"] and isinstance(filter["id"], str):
+            return filter["id"]
+        found = self.find_one(filter)
+        return found["id"] if found else None
+
+    def update_one(self, filter: dict[str, Any], update: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """Set top-level fields on one matching document; None when nothing matches."""
+        doc_id = self._one_id(filter, "update_one")
+        if doc_id is None:
+            return None
+        try:
+            return self._call("PATCH", _document_suffix(doc_id), {"data": update})["document"]
+        except PGBHubError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    def update_many(self, filter: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+        return self._call("POST", "/update", {"filter": filter, "data": update})
+
+    def delete_one(self, filter: dict[str, Any]) -> dict[str, Any]:
+        doc_id = self._one_id(filter, "delete_one")
+        if doc_id is not None:
+            try:
+                return self._call("DELETE", _document_suffix(doc_id))
+            except PGBHubError as exc:
+                if exc.status_code != 404:
+                    raise
+        return {"affected_count": 0}
+
+    def delete_many(self, filter: dict[str, Any]) -> dict[str, Any]:
+        return self._call("POST", "/delete", {"filter": filter})
 
 
 class AsyncDocumentCollection:
+    """Async counterpart of DocumentCollection."""
+
     def __init__(self, client: AsyncPGBHubClient, name: str):
         self._client = client
         self.name = name
 
-    async def insert_one(self, doc: dict[str, Any]) -> ActionResponse:
-        return await self._client.invoke_action(f"insert_{self.name}", doc)
+    async def _call(self, method: str, suffix: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        return await _auth_request_async(self._client, method, _collection_path(self._client, self.name, suffix), body)
 
-    async def find(self, filter: Optional[dict[str, Any]] = None) -> ActionResponse:
-        return await self._client.invoke_action(f"find_{self.name}", filter or {})
+    async def insert_one(self, doc: dict[str, Any]) -> dict[str, Any]:
+        return (await self._call("POST", "/insert", {"data": doc}))["document"]
 
-    async def update_one(self, filter: dict[str, Any], update: dict[str, Any]) -> ActionResponse:
-        return await self._client.invoke_action(f"update_{self.name}", {"filter": filter, "update": update})
+    async def insert_many(self, docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return (await self._call("POST", "/insert", {"documents": docs}))["documents"]
 
-    async def delete_one(self, filter: dict[str, Any]) -> ActionResponse:
-        return await self._client.invoke_action(f"delete_{self.name}", filter)
+    async def find(
+        self,
+        filter: Optional[dict[str, Any]] = None,
+        sort: Optional[dict[str, Any]] = None,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        return (await self._call("POST", "/find", _find_body(filter, sort, limit, offset)))["documents"]
+
+    async def find_one(self, filter: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        found = await self.find(filter, limit=1)
+        return found[0] if found else None
+
+    async def find_by_id(self, doc_id: str) -> Optional[dict[str, Any]]:
+        try:
+            return (await self._call("GET", _document_suffix(doc_id)))["document"]
+        except PGBHubError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    async def count(self, filter: Optional[dict[str, Any]] = None) -> int:
+        return (await self._call("POST", "/count", {"filter": filter or {}}))["count"]
+
+    async def _one_id(self, filter: dict[str, Any], method: str) -> Optional[str]:
+        if not filter:
+            raise ValueError(f"{method}() needs a non-empty filter")
+        if list(filter) == ["id"] and isinstance(filter["id"], str):
+            return filter["id"]
+        found = await self.find_one(filter)
+        return found["id"] if found else None
+
+    async def update_one(self, filter: dict[str, Any], update: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """Set top-level fields on one matching document; None when nothing matches."""
+        doc_id = await self._one_id(filter, "update_one")
+        if doc_id is None:
+            return None
+        try:
+            return (await self._call("PATCH", _document_suffix(doc_id), {"data": update}))["document"]
+        except PGBHubError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    async def update_many(self, filter: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+        return await self._call("POST", "/update", {"filter": filter, "data": update})
+
+    async def delete_one(self, filter: dict[str, Any]) -> dict[str, Any]:
+        doc_id = await self._one_id(filter, "delete_one")
+        if doc_id is not None:
+            try:
+                return await self._call("DELETE", _document_suffix(doc_id))
+            except PGBHubError as exc:
+                if exc.status_code != 404:
+                    raise
+        return {"affected_count": 0}
+
+    async def delete_many(self, filter: dict[str, Any]) -> dict[str, Any]:
+        return await self._call("POST", "/delete", {"filter": filter})
 
 
 class TableClient:
@@ -1222,7 +1358,7 @@ class FunctionsClient:
             import urllib.parse
             query_str = f"?{urllib.parse.urlencode(query)}"
 
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}/invoke{query_str}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.resolve_database()}/functions/{name}/invoke{query_str}"
         req_headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             req_headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1248,7 +1384,7 @@ class FunctionsClient:
 
     def list(self) -> list[dict[str, Any]]:
         """List all cloud functions in the target database."""
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.resolve_database()}/functions"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1273,7 +1409,7 @@ class FunctionsClient:
         runtime, entrypoint, trigger_type, trigger_config, env_vars,
         is_enabled, timeout_ms, memory_mb) as keyword arguments.
         """
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.resolve_database()}/functions"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1298,7 +1434,7 @@ class FunctionsClient:
 
     def delete(self, name: str) -> bool:
         """Delete a cloud function."""
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.resolve_database()}/functions/{name}"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1333,7 +1469,7 @@ class AsyncFunctionsClient:
             import urllib.parse
             query_str = f"?{urllib.parse.urlencode(query)}"
 
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}/invoke{query_str}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{await self._client.resolve_database()}/functions/{name}/invoke{query_str}"
         req_headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             req_headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1348,7 +1484,7 @@ class AsyncFunctionsClient:
 
     async def list(self) -> list[dict[str, Any]]:
         """List all cloud functions asynchronously."""
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{await self._client.resolve_database()}/functions"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1360,7 +1496,7 @@ class AsyncFunctionsClient:
 
     async def deploy(self, name: str, code: str, **options: Any) -> dict[str, Any]:
         """See FunctionsClient.deploy — same upsert semantics, async."""
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{await self._client.resolve_database()}/functions"
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1373,7 +1509,7 @@ class AsyncFunctionsClient:
 
     async def delete(self, name: str) -> bool:
         """Delete a cloud function asynchronously."""
-        url = f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/functions/{name}"
+        url = f"{self._client.api_endpoint}/api/v1/databases/{await self._client.resolve_database()}/functions/{name}"
         headers = {"Accept": "application/json"}
         if self._client.api_key:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
@@ -1402,7 +1538,7 @@ class CronClient:
 
     @property
     def _base(self) -> str:
-        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/crons"
+        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.resolve_database()}/crons"
 
     def list(self) -> list[dict[str, Any]]:
         """List scheduled cron jobs."""
@@ -1505,50 +1641,49 @@ class AsyncCronClient:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
         return headers
 
-    @property
-    def _base(self) -> str:
-        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/crons"
+    async def _base(self) -> str:
+        return f"{self._client.api_endpoint}/api/v1/databases/{await self._client.resolve_database()}/crons"
 
     async def list(self) -> list[dict[str, Any]]:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.get(self._base, headers=self._headers())
+            res = await http.get((await self._base()), headers=self._headers())
             res.raise_for_status()
             return res.json().get("crons", [])
 
     async def create(self, name: str, expression: str, target_type: str, target_config: dict[str, Any], **options: Any) -> dict[str, Any]:
         body = {"name": name, "expression": expression, "target_type": target_type, "target_config": target_config, **options}
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.post(self._base, json=body, headers=self._headers())
+            res = await http.post((await self._base()), json=body, headers=self._headers())
             res.raise_for_status()
             return res.json()
 
     async def toggle(self, cron_id: str, enabled: bool) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.post(f"{self._base}/{cron_id}/toggle", json={"enabled": enabled}, headers=self._headers())
+            res = await http.post(f"{(await self._base())}/{cron_id}/toggle", json={"enabled": enabled}, headers=self._headers())
             res.raise_for_status()
             return res.json()
 
     async def run(self, cron_id: str) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=40.0) as http:
-            res = await http.post(f"{self._base}/{cron_id}/run", headers=self._headers())
+            res = await http.post(f"{(await self._base())}/{cron_id}/run", headers=self._headers())
             res.raise_for_status()
             return res.json()
 
     async def delete(self, cron_id: str) -> bool:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.delete(f"{self._base}/{cron_id}", headers=self._headers())
+            res = await http.delete(f"{(await self._base())}/{cron_id}", headers=self._headers())
             res.raise_for_status()
             return bool(res.json().get("deleted"))
 
     async def list_runs(self, cron_id: str, limit: int = 50) -> list[dict[str, Any]]:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.get(f"{self._base}/{cron_id}/runs?limit={limit}", headers=self._headers())
+            res = await http.get(f"{(await self._base())}/{cron_id}/runs?limit={limit}", headers=self._headers())
             res.raise_for_status()
             return res.json().get("runs", [])
 
     async def update(self, cron_id: str, **updates: Any) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.request("PATCH", f"{self._base}/{cron_id}", json=updates, headers=self._headers())
+            res = await http.request("PATCH", f"{(await self._base())}/{cron_id}", json=updates, headers=self._headers())
             res.raise_for_status()
             return res.json()
 
@@ -1570,7 +1705,7 @@ class JobsClient:
 
     @property
     def _base(self) -> str:
-        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/jobs"
+        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.resolve_database()}/jobs"
 
     def enqueue(self, job_type: str, target_type: str, target_config: dict[str, Any], **options: Any) -> dict[str, Any]:
         """Enqueue a new background job. `options` may include payload,
@@ -1653,20 +1788,19 @@ class AsyncJobsClient:
             headers["Authorization"] = f"Bearer {self._client.api_key}"
         return headers
 
-    @property
-    def _base(self) -> str:
-        return f"{self._client.api_endpoint}/api/v1/databases/{self._client.database}/jobs"
+    async def _base(self) -> str:
+        return f"{self._client.api_endpoint}/api/v1/databases/{await self._client.resolve_database()}/jobs"
 
     async def enqueue(self, job_type: str, target_type: str, target_config: dict[str, Any], **options: Any) -> dict[str, Any]:
         body = {"job_type": job_type, "target_type": target_type, "target_config": target_config, **options}
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.post(self._base, json=body, headers=self._headers())
+            res = await http.post((await self._base()), json=body, headers=self._headers())
             res.raise_for_status()
             return res.json().get("job", {})
 
     async def get(self, job_id: int) -> Optional[dict[str, Any]]:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.get(f"{self._base}/{job_id}", headers=self._headers())
+            res = await http.get(f"{(await self._base())}/{job_id}", headers=self._headers())
             if res.status_code == 404:
                 return None
             res.raise_for_status()
@@ -1678,13 +1812,13 @@ class AsyncJobsClient:
             params["status"] = status
         qs = urllib.parse.urlencode(params)
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.get(f"{self._base}?{qs}", headers=self._headers())
+            res = await http.get(f"{(await self._base())}?{qs}", headers=self._headers())
             res.raise_for_status()
             return res.json().get("jobs", [])
 
     async def cancel(self, job_id: int) -> bool:
         async with httpx.AsyncClient(timeout=15.0) as http:
-            res = await http.post(f"{self._base}/{job_id}/cancel", headers=self._headers())
+            res = await http.post(f"{(await self._base())}/{job_id}/cancel", headers=self._headers())
             if res.status_code == 409:
                 return False
             res.raise_for_status()
@@ -1910,6 +2044,7 @@ class PGBHubClient:
         explicit_db = database or os.environ.get("PGBHUB_DATABASE")
         self.database = explicit_db or "postgres"
         self.database_explicit = bool(explicit_db)
+        self._database_found: Optional[str] = None
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_delay = retry_delay
@@ -1922,6 +2057,26 @@ class PGBHubClient:
         self.jobs = JobsClient(self)
         self.queues = QueuesClient(self)
         self.realtime = RealtimeClient(self)
+
+    def resolve_database(self) -> str:
+        """The database the schema, cron, job and function routes address: the
+        configured one, else the one the API key belongs to (asked once with a
+        secret key, or through `project_id` with an account key)."""
+        if self.database_explicit:
+            return self.database
+        if not self._database_found:
+            key = self.api_key or ""
+            try:
+                if key.startswith("pgb_sec_"):
+                    res = _auth_request(self, "POST", "/sql", {"sql": "SELECT current_database() AS database", "read_only": True})
+                    self._database_found = res["rows"][0]["database"]
+                elif key and not key.startswith("pgb_pub_") and self.project_id:
+                    path = f"/api/v1/projects/{urllib.parse.quote(self.project_id, safe='')}"
+                    res = _auth_request(self, "GET", path)
+                    self._database_found = res["resources"]["database"]["name"]
+            except Exception:  # the request that follows reports what is wrong
+                pass
+        return self._database_found or self.database
 
     def table(self, name: str) -> TableClient:
         """Access a typed table model accessor."""
@@ -1974,7 +2129,7 @@ class PGBHubClient:
 
     def get_schema(self) -> dict[str, Any]:
         """Fetch the semantic schema JSON from PGBHub."""
-        url = f"{self.api_endpoint}/api/v1/databases/{self.database}/schema.json"
+        url = f"{self.api_endpoint}/api/v1/databases/{self.resolve_database()}/schema.json"
         headers = {"Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -2029,6 +2184,7 @@ class AsyncPGBHubClient:
         explicit_db = database or os.environ.get("PGBHUB_DATABASE")
         self.database = explicit_db or "postgres"
         self.database_explicit = bool(explicit_db)
+        self._database_found: Optional[str] = None
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_delay = retry_delay
@@ -2041,6 +2197,26 @@ class AsyncPGBHubClient:
         self.jobs = AsyncJobsClient(self)
         self.queues = AsyncQueuesClient(self)
         self.realtime = AsyncRealtimeClient(self)
+
+    async def resolve_database(self) -> str:
+        """The database the schema, cron, job and function routes address: the
+        configured one, else the one the API key belongs to (asked once with a
+        secret key, or through `project_id` with an account key)."""
+        if self.database_explicit:
+            return self.database
+        if not self._database_found:
+            key = self.api_key or ""
+            try:
+                if key.startswith("pgb_sec_"):
+                    res = await _auth_request_async(self, "POST", "/sql", {"sql": "SELECT current_database() AS database", "read_only": True})
+                    self._database_found = res["rows"][0]["database"]
+                elif key and not key.startswith("pgb_pub_") and self.project_id:
+                    path = f"/api/v1/projects/{urllib.parse.quote(self.project_id, safe='')}"
+                    res = await _auth_request_async(self, "GET", path)
+                    self._database_found = res["resources"]["database"]["name"]
+            except Exception:  # the request that follows reports what is wrong
+                pass
+        return self._database_found or self.database
 
     def table(self, name: str) -> AsyncTableClient:
         """Access an async typed table model accessor."""
@@ -2074,7 +2250,7 @@ class AsyncPGBHubClient:
 
     async def get_schema(self) -> dict[str, Any]:
         """Fetch the semantic schema JSON asynchronously."""
-        url = f"{self.api_endpoint}/api/v1/databases/{self.database}/schema.json"
+        url = f"{self.api_endpoint}/api/v1/databases/{await self.resolve_database()}/schema.json"
         headers = {"Accept": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"

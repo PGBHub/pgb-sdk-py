@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import keyword
+import re
 import sys
 from pathlib import Path
 from pgbhub.client import PGBHubClient
@@ -48,13 +50,15 @@ def generate_pydantic_models(schema: dict) -> str:
         "from __future__ import annotations",
         "from datetime import datetime, date",
         "from typing import Any, Optional",
-        "from pydantic import BaseModel, Field",
+        "from pydantic import BaseModel, ConfigDict, Field",
         "",
         "",
     ]
 
     for table_key, table in schema.get("tables", {}).items():
         class_name = to_pascal_case(table["name"])
+        if keyword.iskeyword(class_name):
+            class_name += "_"
         lines.append(f"class {class_name}(BaseModel):")
         lines.append(f'    """Database table: {table_key}"""')
 
@@ -63,6 +67,8 @@ def generate_pydantic_models(schema: dict) -> str:
             lines.append("    pass\n")
             continue
 
+        names = {col["name"] for col in columns}
+        renamed = False
         for col in columns:
             py_type = col.get("type_py", "Any")
             col_name = col["name"]
@@ -75,11 +81,34 @@ def generate_pydantic_models(schema: dict) -> str:
                 type_str = py_type
                 default_str = ""
 
-            lines.append(f"    {col_name}: {type_str} {default_str}".rstrip())
+            # A column that Python cannot use as a field name keeps its name as the alias.
+            field = field_name(col_name, names)
+            if field != col_name:
+                renamed = True
+                alias = f"alias={col_name!r}"
+                default_str = f"= Field(None, {alias})" if nullable else f"= Field({alias})"
+
+            lines.append(f"    {field}: {type_str} {default_str}".rstrip())
+
+        if renamed:
+            lines.append("    model_config = ConfigDict(populate_by_name=True)")
 
         lines.append("\n")
 
     return "\n".join(lines)
+
+
+def field_name(column: str, taken: set[str]) -> str:
+    """`column` if it can be a pydantic field name, else a safe one next to it."""
+    if column.isidentifier() and not keyword.iskeyword(column) and not column.startswith("_") and column != "model_config":
+        return column
+    name = re.sub(r"\W", "_", column).lstrip("_") or "field"
+    if not name.isidentifier():
+        name = f"field_{name}"
+    while name in taken or keyword.iskeyword(name) or name == "model_config":
+        name += "_"
+    taken.add(name)
+    return name
 
 
 def to_pascal_case(text: str) -> str:
